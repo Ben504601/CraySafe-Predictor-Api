@@ -1,0 +1,28 @@
+name: CraySafe Prediction Worker
+
+on:
+  schedule:
+    # This cron syntax means "every 5 minutes"
+    - cron: '*/5 * * * *'
+  workflow_dispatch: # This adds a button for you to manually trigger it for testing
+
+jobs:
+  run-predictor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run prediction script
+        env:
+          # This securely passes your database password to the script
+          TIDB_PASSWORD: ${{ secrets.TIDB_PASSWORD }}
+        run: python predictor.py
