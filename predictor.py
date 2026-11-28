@@ -13,46 +13,49 @@ DB_USER = "25KVKu6VjDWLNUV.root"
 DB_PASS = os.environ.get("TIDB_PASSWORD")
 DB_NAME = "defaultdb"
 
-def get_ttd(values, timestamps):
+def get_ttd(values, timestamps, rng):
     if len(values) < 21:
         return None
         
-    # Check if already critical (return null to match Laravel logic)
-    # Note: Thresholds are passed in based on mode below
-    
-    # Convert timestamps to hours since start
     start_time = timestamps[0]
-    hours_since_start = [(t - start_time).total_seconds() / 3600 for t in timestamps]
-    hours_of_day = [t.hour for t in timestamps]
+    hours_since_start = np.array([(t - start_time).total_seconds() / 3600 for t in timestamps])
+    hours_of_day = np.array([t.hour for t in timestamps])
 
-    # Build the X matrix: [Time, Sin(hour), Cos(hour)]
     X = np.column_stack((
         hours_since_start,
-        np.sin(2 * np.pi * np.array(hours_of_day) / 24),
-        np.cos(2 * np.pi * np.array(hours_of_day) / 24)
+        np.sin(2 * np.pi * hours_of_day / 24),
+        np.cos(2 * np.pi * hours_of_day / 24)
     ))
     y = np.array(values)
 
-    # Fit MLR
     model = LinearRegression().fit(X, y)
     
-    # Predict into the future
+    # Create ALL future timestamps at once
+    future_hours = np.arange(0.1, 720, 0.1)
     current_hours = hours_since_start[-1]
     current_hour_of_day = hours_of_day[-1]
     
-    # Loop up to 30 days (720 hours) in 0.1 hour (6 min) increments
-    for future_hours in np.arange(0.1, 720, 0.1):
-        future_time_hours = current_hours + future_hours
-        future_hour_of_day = (current_hour_of_day + future_hours) % 24
+    future_time_hours = current_hours + future_hours
+    future_hour_of_day = (current_hour_of_day + future_hours) % 24
+    
+    # Build the future X matrix
+    X_future = np.column_stack((
+        future_time_hours,
+        np.sin(2 * np.pi * future_hour_of_day / 24),
+        np.cos(2 * np.pi * future_hour_of_day / 24)
+    ))
+    
+    # Predict all 7,200 values in ONE function call
+    predictions = model.predict(X_future)
+    
+    # Find the first time it breaches the threshold
+    breaches = np.where((predictions >= rng[1]) | (predictions <= rng[0]))[0]
+    
+    if len(breaches) > 0:
+        first_breach_idx = breaches[0]
+        return int(round(future_hours[first_breach_idx] * 60)) # Return minutes
         
-        f_sin = np.sin(2 * np.pi * future_hour_of_day / 24)
-        f_cos = np.cos(2 * np.pi * future_hour_of_day / 24)
-        
-        # Predict
-        pred = model.predict([[future_time_hours, f_sin, f_cos]])[0]
-        
-        # NOTE: The thresholds are checked in the main loop below
-        yield future_hours * 60, pred # yields minutes, predicted_value
+    return None
 
 def process_tank(cursor, tank_id, mode):
     # Fetch last 100 readings
@@ -85,20 +88,22 @@ def process_tank(cursor, tank_id, mode):
         if df[col].iloc[-1] >= rng[1] or df[col].iloc[-1] <= rng[0]:
             continue # Already critical, leave as None
             
-        for minutes, pred in get_ttd(df[col].tolist(), df['timestamp'].tolist()):
-            if pred >= rng[1] or pred <= rng[0]:
-                results[param] = int(round(minutes))
-                break
+        minutes = get_ttd(df[col].tolist(), df['timestamp'].tolist(), rng)
+        results[param] = minutes
                 
     return results
 
 def main():
     print("Starting CraySafe Prediction Worker...")
+    if not DB_PASS:
+        print("❌ ERROR: TIDB_PASSWORD is empty.")
+        return
+    
     try:
         conn = pymysql.connect(
             host=DB_HOST, port=DB_PORT, user=DB_USER, 
             password=DB_PASS, database=DB_NAME, 
-            ssl={'ca': '/etc/ssl/certs/ca-certificates.crt'} # Or your local CA path
+            ssl={'ca': '/etc/ssl/certs/ca-certificates.crt'}, # Or your local CA path
             connect_timeout=15
         )
         cursor = conn.cursor()
@@ -108,19 +113,27 @@ def main():
         tanks = cursor.fetchall()
         
         for tank_id, mode in tanks:
-            print(f"Processing Tank {tank_id} ({mode})...")
-            preds = process_tank(cursor, tank_id, mode)
-            
-            if preds:
-                # Upsert into tank_predictions
-                cursor.execute("""
-                    INSERT INTO tank_predictions (tank_id, temperature_ttd, ph_ttd, turbidity_ttd)
-                    VALUES (%s, %s, %s, %s)
-                    ON DUPLICATE KEY UPDATE 
-                        temperature_ttd = VALUES(temperature_ttd),
-                        ph_ttd = VALUES(ph_ttd),
-                        turbidity_ttd = VALUES(turbidity_ttd)
-                """, (tank_id, preds['temperature'], preds['ph'], preds['turbidity']))
+            try:
+                print(f"Processing Tank {tank_id} ({mode})...")
+                preds = process_tank(cursor, tank_id, mode)
+
+                if preds:
+                    # Upsert into tank_predictions
+                    cursor.execute("""
+                        INSERT INTO tank_predictions (tank_id, temperature_ttd, ph_ttd, turbidity_ttd)
+                        VALUES (%s, %s, %s, %s)
+                        ON DUPLICATE KEY UPDATE 
+                            temperature_ttd = VALUES(temperature_ttd),
+                            ph_ttd = VALUES(ph_ttd),
+                            turbidity_ttd = VALUES(turbidity_ttd)
+                    """, (tank_id, preds['temperature'], preds['ph'], preds['turbidity']))
+                    print(f"  -> Saved predictions for Tank {tank_id}: {preds}")
+                else:
+                    print(f"  -> Skipped Tank {tank_id} (Not enough data)")
+
+            except Exception as e:
+                print(f"  ❌ Error processing Tank {tank_id}: {e}")
+                # We continue to the next tank even if this one failed
         
         conn.commit()
         conn.close()
