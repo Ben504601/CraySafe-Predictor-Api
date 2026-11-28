@@ -1,3 +1,4 @@
+import os
 import time
 import pymysql
 import pandas as pd
@@ -9,7 +10,7 @@ from datetime import datetime, timezone
 DB_HOST = "gateway01.ap-northeast-1.prod.aws.tidbcloud.com"
 DB_PORT = 4000
 DB_USER = "25KVKu6VjDWLNUV.root"
-DB_PASS = "PHh2S1NQo8WUIn5I"
+DB_PASS = os.environ.get("TIDB_PASSWORD")
 DB_NAME = "defaultdb"
 
 def get_ttd(values, timestamps):
