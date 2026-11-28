@@ -111,13 +111,14 @@ def main():
         # Get all tanks and their modes
         cursor.execute("SELECT TankID, Mode FROM dashboard")
         tanks = cursor.fetchall()
+        print(f"Found {len(tanks)} tanks to process.")
         
         for tank_id, mode in tanks:
             try:
                 print(f"Processing Tank {tank_id} ({mode})...")
                 preds = process_tank(cursor, tank_id, mode)
 
-                if preds:
+                if preds is not None:
                     # Upsert into tank_predictions
                     cursor.execute("""
                         INSERT INTO tank_predictions (tank_id, temperature_ttd, ph_ttd, turbidity_ttd)
@@ -137,10 +138,10 @@ def main():
         
         conn.commit()
         conn.close()
-        print(f"Finished processing at {datetime.now(timezone.utc)}. Sleeping for 5 minutes...")
+        print("Finished processing all tanks successfully.")
         
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"FATAL DATABASE ERROR: {e}")
 
 if __name__ == "__main__":
     main()
