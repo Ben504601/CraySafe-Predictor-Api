@@ -99,6 +99,7 @@ def main():
             host=DB_HOST, port=DB_PORT, user=DB_USER, 
             password=DB_PASS, database=DB_NAME, 
             ssl={'ca': '/etc/ssl/certs/ca-certificates.crt'} # Or your local CA path
+            connect_timeout=15
         )
         cursor = conn.cursor()
         
