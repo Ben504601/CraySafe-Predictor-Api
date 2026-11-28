@@ -94,44 +94,39 @@ def process_tank(cursor, tank_id, mode):
 
 def main():
     print("Starting CraySafe Prediction Worker...")
-    while True:
-        try:
-            conn = pymysql.connect(
-                host=DB_HOST, port=DB_PORT, user=DB_USER, 
-                password=DB_PASS, database=DB_NAME, 
-                ssl={'ca': '/etc/ssl/certs/ca-certificates.crt'} # Or your local CA path
-            )
-            cursor = conn.cursor()
+    try:
+        conn = pymysql.connect(
+            host=DB_HOST, port=DB_PORT, user=DB_USER, 
+            password=DB_PASS, database=DB_NAME, 
+            ssl={'ca': '/etc/ssl/certs/ca-certificates.crt'} # Or your local CA path
+        )
+        cursor = conn.cursor()
+        
+        # Get all tanks and their modes
+        cursor.execute("SELECT TankID, Mode FROM dashboard")
+        tanks = cursor.fetchall()
+        
+        for tank_id, mode in tanks:
+            print(f"Processing Tank {tank_id} ({mode})...")
+            preds = process_tank(cursor, tank_id, mode)
             
-            # Get all tanks and their modes
-            cursor.execute("SELECT TankID, Mode FROM dashboard")
-            tanks = cursor.fetchall()
-            
-            for tank_id, mode in tanks:
-                print(f"Processing Tank {tank_id} ({mode})...")
-                preds = process_tank(cursor, tank_id, mode)
-                
-                if preds:
-                    # Upsert into tank_predictions
-                    cursor.execute("""
-                        INSERT INTO tank_predictions (tank_id, temperature_ttd, ph_ttd, turbidity_ttd)
-                        VALUES (%s, %s, %s, %s)
-                        ON DUPLICATE KEY UPDATE 
-                            temperature_ttd = VALUES(temperature_ttd),
-                            ph_ttd = VALUES(ph_ttd),
-                            turbidity_ttd = VALUES(turbidity_ttd)
-                    """, (tank_id, preds['temperature'], preds['ph'], preds['turbidity']))
-            
-            conn.commit()
-            conn.close()
-            print(f"Finished processing at {datetime.now(timezone.utc)}. Sleeping for 5 minutes...")
-            
-        except Exception as e:
-            print(f"Error: {e}")
-            time.sleep(10) # Wait briefly before retrying on error
-            continue
-
-        time.sleep(300) # Sleep for 5 minutes (300 seconds)
+            if preds:
+                # Upsert into tank_predictions
+                cursor.execute("""
+                    INSERT INTO tank_predictions (tank_id, temperature_ttd, ph_ttd, turbidity_ttd)
+                    VALUES (%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE 
+                        temperature_ttd = VALUES(temperature_ttd),
+                        ph_ttd = VALUES(ph_ttd),
+                        turbidity_ttd = VALUES(turbidity_ttd)
+                """, (tank_id, preds['temperature'], preds['ph'], preds['turbidity']))
+        
+        conn.commit()
+        conn.close()
+        print(f"Finished processing at {datetime.now(timezone.utc)}. Sleeping for 5 minutes...")
+        
+    except Exception as e:
+        print(f"Error: {e}")
 
 if __name__ == "__main__":
     main()
