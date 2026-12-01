@@ -68,7 +68,7 @@ def process_tank(cursor, tank_id, mode):
         print(f"    -> ⏭️ Skipping Tank {tank_id}: Needs at least 21 readings.")
         return None
     
-    rows.reverse()
+    rows = list(reversed(rows))
     df = pd.DataFrame(rows, columns=['temp', 'ph', 'turb', 'timestamp'])
     df['timestamp'] = pd.to_datetime(df['timestamp'])
 
