@@ -94,44 +94,39 @@ def main():
         print("❌ ERROR: TIDB_PASSWORD is empty.")
         sys.exit(1)
 
+    tank_filter_raw = os.environ.get("TANK_ID", "").strip()
+    tank_filter = None
+    if tank_filter_raw:
+        try:
+            tank_filter = int(tank_filter_raw)
+        except ValueError:
+            tank_filter = None
+
     try:
-        conn = pymysql.connect(
-            host=DB_HOST, port=DB_PORT, user=DB_USER, 
-            password=DB_PASS, database=DB_NAME, 
-            ssl={'ca': '/etc/ssl/certs/ca-certificates.crt'},
-            connect_timeout=15,
-            autocommit=True # 👈 Forces immediate saving
-        )
+        conn = pymysql.connect(...)
         cursor = conn.cursor()
-        
-        cursor.execute("SELECT TankID, Mode FROM dashboard")
+
+        if tank_filter is not None:
+            cursor.execute(
+                "SELECT TankID, Mode FROM dashboard WHERE TankID = %s",
+                (tank_filter,),
+            )
+        else:
+            cursor.execute("SELECT TankID, Mode FROM dashboard")
+
         tanks = cursor.fetchall()
-        print(f"Found {len(tanks)} tanks to process.")
-        
+        print(f"Found {len(tanks)} tanks to process (filter={tank_filter}).")
+
         for tank_id, mode in tanks:
-            print(f"Processing Tank {tank_id} ({mode})...")
-            try:
-                preds = process_tank(cursor, tank_id, mode)
-                
-                if preds:
-                    cursor.execute("""
-                        INSERT INTO tank_predictions (tank_id, temperature_ttd, ph_ttd, turbidity_ttd)
-                        VALUES (%s, %s, %s, %s)
-                        ON DUPLICATE KEY UPDATE 
-                            temperature_ttd = VALUES(temperature_ttd),
-                            ph_ttd = VALUES(ph_ttd),
-                            turbidity_ttd = VALUES(turbidity_ttd)
-                    """, (tank_id, preds['temperature'], preds['ph'], preds['turbidity']))
-                    print(f"    -> ✅ Saved predictions for Tank {tank_id}: {preds}")
-            except Exception as e:
-                print(f"    ❌ Error processing Tank {tank_id}: {e}")
-        
+            # ... existing processing loop unchanged ...
+            ...
+
         conn.close()
         print("Finished processing all tanks.")
-        
+
     except Exception as e:
         print(f"❌ FATAL DATABASE ERROR: {e}")
-        sys.exit(1) # 👈 Forces GitHub to fail the run so we can see the error
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

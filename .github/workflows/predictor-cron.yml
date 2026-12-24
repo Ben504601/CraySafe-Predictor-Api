@@ -2,9 +2,14 @@ name: CraySafe Prediction Worker
 
 on:
   schedule:
-    # This cron syntax means "every 5 minutes"
-    - cron: '*/10 * * * *'
-  workflow_dispatch: # This adds a button for you to manually trigger it for testing
+    # Fallback sweep: once a day in case a dispatch failed
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tank_id:
+        description: 'Tank ID to predict (blank = all tanks)'
+        required: false
+        default: ''
 
 concurrency:
   group: craysafe-predictor
@@ -29,6 +34,6 @@ jobs:
 
       - name: Run prediction script
         env:
-          # This securely passes your database password to the script
           TIDB_PASSWORD: ${{ secrets.TIDB_PASSWORD }}
+          TANK_ID: ${{ github.event.inputs.tank_id }}
         run: python predictor.py
